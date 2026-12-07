@@ -99,6 +99,8 @@ function doPost(e) {
 }
 
 function doGet(e) {
+  const api = e && e.parameter ? String(e.parameter.api || "") : "";
+  if (api === "participantSheets" || api === "participants") return participantSheetsApi_(e);
   const action = e && e.parameter ? String(e.parameter.action || "") : "";
   if (action === "checkSubmission") return checkArrivalSubmissionStatus_(e);
   if (action === "checkDrivePdf") return checkArrivalPdfStatus_(e);
@@ -131,6 +133,76 @@ function doGet(e) {
     .setXFrameOptionsMode(HtmlService.XFrameOptionsMode.DEFAULT);
 }
 
+
+
+/** Read-only participant-tab API for the Arrival & Departure form. */
+const ARRIVAL_PARTICIPANT_SOURCE_ID = "1YMq7uWcbEJRJitoz3HmJNq67-RQuiUE9AdJbqAxTt8g";
+const ARRIVAL_PARTICIPANT_DEFAULT_GID = 2087199597;
+
+function participantSheetsApi_(e) {
+  const params = e && e.parameter ? e.parameter : {};
+  const ss = SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
+  const sheets = ss.getSheets();
+  const requested = String(params.sheet || "").trim();
+
+  if (String(params.api || "") === "participantSheets") {
+    const preferred = sheets.find(function(sh) {
+      return Number(sh.getSheetId()) === ARRIVAL_PARTICIPANT_DEFAULT_GID;
+    });
+    return ContentService.createTextOutput(JSON.stringify({
+      success: true,
+      sheets: sheets.map(function(sh) { return sh.getName(); }),
+      defaultSheet: preferred ? preferred.getName() : (sheets.length ? sheets[0].getName() : "")
+    })).setMimeType(ContentService.MimeType.JSON);
+  }
+
+  const sh = ss.getSheetByName(requested);
+  if (!sh) return ContentService.createTextOutput(JSON.stringify({
+    success: false, error: "The selected participant tab was not found in the source spreadsheet."
+  })).setMimeType(ContentService.MimeType.JSON);
+
+  const values = sh.getDataRange().getDisplayValues();
+  if (!values.length || !values[0].length) return ContentService.createTextOutput(JSON.stringify({
+    success: true, participants: [], courseTitle: ""
+  })).setMimeType(ContentService.MimeType.JSON);
+
+  const headers = values[0].map(function(v) { return normalized_(v); });
+  const col = function(aliases) {
+    const wanted = aliases.map(normalized_);
+    const idx = headers.findIndex(function(h) { return wanted.indexOf(h) !== -1; });
+    return idx < 0 ? -1 : idx;
+  };
+  const nameCol = col(["Participant Name","Participant Name English","Name","Teacher Name","Name in English","English Name","Name of Participant","Name of the Participant","Full Name","Applicant Name"]);
+  const hindiCol = col(["Hindi Name","Name in Hindi","Participant Name Hindi","Name (Hindi)","प्रतिभागी का नाम","नाम हिंदी में"]);
+  const schoolCol = col(["Vidyalaya","School","School Name","Vidyalaya Name","Name of KV","Kendriya Vidyalaya","KV Name","Name of School","Present KV"]);
+  const designationCol = col(["Designation","Post","Post Held","पदनाम"]);
+  const regionCol = col(["KVS Region","Region","Region Name","KVS RO","RO","क्षेत्र"]);
+  const titleCol = col(["Course Title","Workshop Title","Name of Course","Course Name","Name of Workshop","Workshop / Course"]);
+  if (nameCol < 0 && hindiCol < 0) return ContentService.createTextOutput(JSON.stringify({
+    success: false, error: 'The tab "' + requested + '" does not contain a recognised participant-name column.'
+  })).setMimeType(ContentService.MimeType.JSON);
+
+  const courseTitle = titleCol >= 0 ? String(values.slice(1).map(function(r) {
+    return String(r[titleCol] || "").trim();
+  }).find(Boolean) || "") : "";
+  const participants = [];
+  for (let r = 1; r < values.length; r++) {
+    const row = values[r];
+    const name = nameCol >= 0 ? String(row[nameCol] || "").trim() : "";
+    const hindiName = hindiCol >= 0 ? String(row[hindiCol] || "").trim() : "";
+    const school = schoolCol >= 0 ? String(row[schoolCol] || "").trim() : "";
+    if (!name && !hindiName && !school) continue;
+    participants.push({
+      name: name, hindiName: hindiName, school: school,
+      designation: designationCol >= 0 ? String(row[designationCol] || "").trim() : "",
+      region: regionCol >= 0 ? String(row[regionCol] || "").trim() : "",
+      sourceSheet: requested, sourceRow: r + 1, title: courseTitle
+    });
+  }
+  return ContentService.createTextOutput(JSON.stringify({
+    success: true, sheet: requested, courseTitle: courseTitle, participants: participants
+  })).setMimeType(ContentService.MimeType.JSON);
+}
 
 /**
  * Public directory feed for the GitHub Participants' Hub.
