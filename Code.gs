@@ -548,24 +548,63 @@ function submitIdentityCorrectionRequest(data) {
     throw new Error("The request was logged, but the master-sheet update could not be confirmed: " + String(err.message || err));
   }
 }
-function sendProfileOtp(employeeCode, registeredEmail) {
-  employeeCode = String(employeeCode || "").trim();
-  registeredEmail = String(registeredEmail || "").trim().toLowerCase();
-  if (!employeeCode || !registeredEmail || !/^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registeredEmail)) throw new Error("Enter your Employee Code and registered email address.");
-  const cache = CacheService.getScriptCache();
-  const {sh} = mainSheet_();
-  const cols = columns_(sh);
-  const row = findEmployeeRow_(sh, cols, employeeCode, registeredEmail);
-  if (!row) throw new Error("The Employee Code and email did not match a registered record. Contact the workshop coordinator to verify your details.");
-  const otp = String(Math.floor(100000 + Math.random()*900000));
-  const key = "otp-" + Utilities.base64EncodeWebSafe(employeeCode.toLowerCase()+"|"+registeredEmail).slice(0,70);
-  cache.put(key, JSON.stringify({hash:Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256, otp).map(b=>(b+256).toString(16).slice(-2)).join(""), row:row, attempts:0}), OTP_TTL_SECONDS);
-  MailApp.sendEmail({
-    to:registeredEmail,
-    subject:"Your ZIET Participant Hub verification code",
-    body:"Your one-time verification code is: "+otp+"\n\nIt expires in 5 minutes and can be used only once. Do not share it with anyone. If you did not request this code, you can ignore this email."
+/**
+ * Shared participant profile service.
+ * Every workshop tab in ARRIVAL_PARTICIPANT_SOURCE_ID is part of one common
+ * participant workbook. Matching records are found by Employee Code + Email.
+ * Profile corrections are propagated to every workshop tab containing that participant.
+ */
+function findSharedParticipantRecords_(employeeCode, registeredEmail) {
+  const ss=SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
+  const ec=String(employeeCode||"").trim().toLowerCase();
+  const em=String(registeredEmail||"").trim().toLowerCase();
+  const records=[];
+  ss.getSheets().forEach(function(sh) {
+    const lastRow=sh.getLastRow(), lastCol=sh.getLastColumn();
+    if(lastRow<2 || lastCol<1) return;
+    const cols=columns_(sh);
+    if(!cols.employee || !cols.email || !cols.name) return;
+    const values=sh.getRange(2,1,lastRow-1,lastCol).getDisplayValues();
+    values.forEach(function(row,index) {
+      if(String(row[cols.employee-1]||"").trim().toLowerCase()===ec &&
+         String(row[cols.email-1]||"").trim().toLowerCase()===em) {
+        records.push({sheetName:sh.getName(),row: index+2});
+      }
+    });
   });
-  return {ok:true,message:"OTP sent to your registered email. Check your inbox and spam folder. The code expires in 5 minutes."};
+  return {ss:ss,records:records};
+}
+function sharedProfileRows_(session) {
+  const ss=SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
+  const records=Array.isArray(session.records)&&session.records.length
+    ? session.records
+    : (session.sheetName&&session.row?[{sheetName:session.sheetName,row:session.row}]:[]);
+  return records.map(function(rec) {
+    const sh=ss.getSheetByName(rec.sheetName);
+    if(!sh || rec.row>sh.getLastRow()) return null;
+    const cols=columns_(sh);
+    const row=sh.getRange(rec.row,1,1,sh.getLastColumn()).getDisplayValues()[0];
+    return {sh:sh,cols:cols,row:row,record:rec};
+  }).filter(Boolean);
+}
+function sendProfileOtp(employeeCode, registeredEmail) {
+  employeeCode=String(employeeCode||"").trim();
+  registeredEmail=String(registeredEmail||"").trim().toLowerCase();
+  if(!employeeCode||!registeredEmail||! /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(registeredEmail))
+    throw new Error("Enter your Employee Code and registered email address.");
+  const found=findSharedParticipantRecords_(employeeCode,registeredEmail);
+  if(!found.records.length)
+    throw new Error("The Employee Code and registered email did not match any workshop tab in the common participant workbook. Contact the workshop coordinator.");
+  const otp=String(Math.floor(100000+Math.random()*900000));
+  const key="otp-"+Utilities.base64EncodeWebSafe(employeeCode.toLowerCase()+"|"+registeredEmail).slice(0,70);
+  found.records.forEach(function(rec){rec.sheetName=String(rec.sheetName);});
+  CacheService.getScriptCache().put(key,JSON.stringify({
+    hash:Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,otp).map(b=>(b+256).toString(16).slice(-2)).join(""),
+    records:found.records,attempts:0
+  }),OTP_TTL_SECONDS);
+  MailApp.sendEmail({to:registeredEmail,subject:"Your ZIET Participant Hub verification code",
+    body:"Your one-time verification code is: "+otp+"\n\nIt expires in 5 minutes and can be used only once. Do not share it with anyone. If you did not request this code, you can ignore this email."});
+  return {ok:true,message:"OTP sent to your registered email. Your details will be updated across matching workshop tabs in the common ZIET participant workbook."};
 }
 function verifyProfileOtp(employeeCode, registeredEmail, otp) {
   employeeCode=String(employeeCode||"").trim();
@@ -575,64 +614,59 @@ function verifyProfileOtp(employeeCode, registeredEmail, otp) {
   const key="otp-"+Utilities.base64EncodeWebSafe(employeeCode.toLowerCase()+"|"+registeredEmail).slice(0,70);
   const raw=cache.get(key);
   if(!raw) throw new Error("OTP expired or not requested. Request a new code.");
-  const state=JSON.parse(raw);
-  state.attempts++;
-  const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,otp).map(b=>(b+256).toString(16).slice(-2)).join("");  if(hash!==state.hash) {
+  const state=JSON.parse(raw); state.attempts++;
+  const hash=Utilities.computeDigest(Utilities.DigestAlgorithm.SHA_256,otp).map(b=>(b+256).toString(16).slice(-2)).join("");
+  if(hash!==state.hash) {
     if(state.attempts>=MAX_OTP_ATTEMPTS) cache.remove(key); else cache.put(key,JSON.stringify(state),OTP_TTL_SECONDS);
     throw new Error(state.attempts>=MAX_OTP_ATTEMPTS?"Too many incorrect attempts. Request a new OTP.":"Incorrect OTP. Please try again.");
   }
   cache.remove(key);
   const token=Utilities.getUuid()+Utilities.getUuid();
-  cache.put("profile-session-"+token,JSON.stringify({row:state.row,employeeCode:employeeCode,email:registeredEmail}),SESSION_TTL_SECONDS);
-  return {ok:true,token:token,message:"Verified. Your private profile is available for 15 minutes."};
+  cache.put("profile-session-"+token,JSON.stringify({
+    records:state.records,employeeCode:employeeCode,email:registeredEmail
+  }),SESSION_TTL_SECONDS);
+  return {ok:true,token:token,message:"Verified. Your shared participant profile is available for 15 minutes."};
 }
 function getPrivateProfile(token) {
   const session=CacheService.getScriptCache().get("profile-session-"+String(token||""));
   if(!session) throw new Error("Your session has expired. Please verify by OTP again.");
-  const s=JSON.parse(session);
-  const {sh}=mainSheet_(); const c=columns_(sh);
-  const row=sh.getRange(s.row,1,1,sh.getLastColumn()).getDisplayValues()[0];
-  const val=col=>col?row[col-1]:"";
+  const s=JSON.parse(session), rows=sharedProfileRows_(s);
+  if(!rows.length) throw new Error("Your participant record could not be found in the common workbook. Contact the coordinator.");
+  const pick=function(key){for(let i=0;i<rows.length;i++){const col=rows[i].cols[key];const value=col?String(rows[i].row[col-1]||"").trim():"";if(value)return value;}return "";};
   return {
-    employeeCode:val(c.employee), email:val(c.email), name:val(c.name), hindiName:val(c.hindiName),
-    school:val(c.school), schoolHi:val(c.schoolHi), gender:val(c.gender), socialCategory:val(c.category),
-    differentlyAbled:val(c.disability), phone:val(c.phone), salutationEn:val(c.salutationEn), salutationHi:val(c.salutationHi)
+    employeeCode:s.employeeCode,email:s.email,name:pick("name"),hindiName:pick("hindiName"),
+    school:pick("school"),schoolHi:pick("schoolHi"),gender:pick("gender"),socialCategory:pick("category"),
+    differentlyAbled:pick("disability"),phone:pick("phone"),salutationEn:pick("salutationEn"),salutationHi:pick("salutationHi")
   };
 }
 function savePrivateProfile(token, data) {
   const session=CacheService.getScriptCache().get("profile-session-"+String(token||""));
   if(!session) throw new Error("Your session has expired. Please verify by OTP again.");
-  const s=JSON.parse(session);
-  data=data||{};
-  const {ss,sh}=mainSheet_(); const c=columns_(sh);
-  const updates=[
-    ["name",c.name],["hindiName",c.hindiName],["school",c.school],["schoolHi",c.schoolHi],
-    ["gender",c.gender],["socialCategory",c.category],["differentlyAbled",c.disability],["phone",c.phone]
+  const s=JSON.parse(session), rows=sharedProfileRows_(s); data=data||{};
+  if(!rows.length) throw new Error("Your participant record could not be found in the common workbook. Contact the coordinator.");
+  const specs=[
+    ["name","Participant Name"],["hindiName","Hindi Name"],["school","Vidyalaya"],
+    ["schoolHi","Vidyalaya Name (Hindi)"],["gender","Gender"],["socialCategory","Social Category"],
+    ["differentlyAbled","Differently Abled"],["phone","Phone Number"]
   ];
-  if(!c.name||!c.hindiName||!c.school) throw new Error("The main sheet needs English Name, Hindi Name and Vidyalaya columns. Contact the coordinator.");
-  // Email and Employee Code are identity keys and are not self-editable here.
-  updates.forEach(([key,col])=>{if(col && data[key]!==undefined) sh.getRange(s.row,col).setValue(String(data[key]).trim());});
-  if(c.schoolHi && data.schoolHi!==undefined) sh.getRange(s.row,c.schoolHi).setValue(String(data.schoolHi).trim());
-  if(c.gender && data.gender!==undefined) sh.getRange(s.row,c.gender).setValue(String(data.gender).trim());
-  if(c.category && data.socialCategory!==undefined) sh.getRange(s.row,c.category).setValue(String(data.socialCategory).trim());
-  if(c.disability && data.differentlyAbled!==undefined) sh.getRange(s.row,c.disability).setValue(String(data.differentlyAbled).trim());
-  if(c.phone && data.phone!==undefined) sh.getRange(s.row,c.phone).setValue(String(data.phone).trim());
-  // If the master sheet lacks optional private-data columns, add them with headers.
-  const addIfMissing=(key, header, value)=>{
-    if(!value) return;
-    let col=key==="gender"?c.gender:key==="socialCategory"?c.category:key==="differentlyAbled"?c.disability:key==="phone"?c.phone:key==="schoolHi"?c.schoolHi:0;
-    if(!col){col=sh.getLastColumn()+1;sh.getRange(1,col).setValue(header);}
-    sh.getRange(s.row,col).setValue(String(value).trim());
-  };
-  addIfMissing("schoolHi","Vidyalaya Name (Hindi)",data.schoolHi);
-  addIfMissing("gender","Gender",data.gender);
-  addIfMissing("socialCategory","Social Category",data.socialCategory);
-  addIfMissing("differentlyAbled","Differently Abled",data.differentlyAbled);
-  addIfMissing("phone","Phone Number",data.phone);
-  const log=ss.getSheetByName(SUBMISSIONS_SHEET)||ss.insertSheet(SUBMISSIONS_SHEET);
-  if(log.getLastRow()===0) log.appendRow(["Timestamp","Employee Code","Action","Updated Fields"]);
-  log.appendRow([new Date(),s.employeeCode,"OTP verified profile update",Object.keys(data).join(", ")]);
-  return {ok:true,message:"Your profile corrections have been saved to the main sheet."};
+  rows.forEach(function(item) {
+    const sh=item.sh, cols=item.cols, rowNo=item.record.row;
+    specs.forEach(function(spec) {
+      const key=spec[0]; if(data[key]===undefined) return;
+      let col=key==="name"?cols.name:key==="hindiName"?cols.hindiName:key==="school"?cols.school:
+        key==="schoolHi"?cols.schoolHi:key==="gender"?cols.gender:key==="socialCategory"?cols.category:
+        key==="differentlyAbled"?cols.disability:key==="phone"?cols.phone:0;
+      if(!col) {col=sh.getLastColumn()+1;sh.getRange(1,col).setValue(spec[1]);}
+      sh.getRange(rowNo,col).setValue(String(data[key]||"").trim());
+    });
+  });
+  const ss=SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
+  const logName="Profile Update Log";
+  let log=ss.getSheetByName(logName);
+  if(!log){log=ss.insertSheet(logName);log.appendRow(["Timestamp","Employee Code","Registered Email","Workshop Tabs Updated","Updated Fields"]);log.setFrozenRows(1);}
+  log.appendRow([new Date(),s.employeeCode,s.email,rows.map(x=>x.sh.getName()).join(", "),Object.keys(data).join(", ")]);
+  SpreadsheetApp.flush();
+  return {ok:true,message:"Your profile corrections have been saved to the common ZIET participant workbook and synchronised across all matching workshop tabs."};
 }
 
 /**
