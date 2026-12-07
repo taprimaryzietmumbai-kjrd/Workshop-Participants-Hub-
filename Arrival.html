@@ -1655,7 +1655,7 @@ function checkPaymentScreenshotStatus(requestId) {
 (function () {
 
   const API_URL =
-    'https://script.google.com/macros/s/AKfycbxOxaBDPB8jzEgZDevEQbCdH0sNnMshtq7GhNWrvUc38-HfWWs12VXVC8UrOin-B6rLRg/exec';
+    'https://script.google.com/macros/s/AKfycbznM0k6hy-dnLRD1ld9Dva8DF8Bw_MIbvJzBRau2pavgExfTK4yJ4viZpctTF1JjBhN1g/exec';
 
   let participants = [];
 
@@ -2171,7 +2171,7 @@ function checkPaymentScreenshotStatus(requestId) {
 
     const url =
       API_URL +
-      '?sheet=' +
+      '?api=participants&sheet=' +
       encodeURIComponent(
         sheetName
       );
@@ -2275,7 +2275,7 @@ function checkPaymentScreenshotStatus(requestId) {
       return;
     }
 
-    fetch(API_URL)
+    fetch(API_URL + '?api=participantSheets')
       .then(function (response) {
 
         if (!response.ok) {
@@ -2346,7 +2346,7 @@ function checkPaymentScreenshotStatus(requestId) {
         );
 
         // Preserve automatic selection of the first participant-list tab.
-        const firstSheet = data.sheets.find(function (name) {
+        const firstSheet = data.defaultSheet || data.sheets.find(function (name) {
           return String(name || '').trim().length > 0;
         });
         if (firstSheet) {
