@@ -254,6 +254,7 @@ function publicParticipantsJsonp_(e) {
       hi: hindiName,
       school: school,
       schoolHi: valueFromAliases(row, ["Vidyalaya Name Hindi","Hindi Vidyalaya","School Name Hindi","Vidyalaya Hindi","विद्यालय का नाम","विद्यालय का नाम हिंदी में","विद्यालय का हिंदी नाम","विद्यालय का नाम (हिंदी)","विद्यालय"]),
+      employeeCode: valueFromAliases(row, ["Employee Code","Employee ID","Emp Code","Employee No","Code","कर्मचारी कोड"]),
       joiningYear: yearValue(row),
       designation: designationCol ? String(row[designationCol - 1] || "").trim() : "PRT (Music)",
       designationHi: valueFromAliases(row, ["Hindi Designation","Designation Hindi","Post Hindi","पदनाम","हिंदी पदनाम","पदनाम हिंदी"]),
