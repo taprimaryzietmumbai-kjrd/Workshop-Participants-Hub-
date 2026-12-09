@@ -153,10 +153,6 @@ function participantSheetsApi_(e) {
   const ss = SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
   const sheets = ss.getSheets();
   const requested = String(params.sheet || "").trim();
-  const params = e && e.parameter ? e.parameter : {};
-  const ss = SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
-  const sheets = ss.getSheets();
-  const requested = String(params.sheet || "").trim();
 
   if (String(params.api || "") === "participantSheets") {
     const preferred = sheets.find(function(sh) {
