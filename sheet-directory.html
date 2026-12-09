@@ -1,0 +1,35 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="theme-color" content="#163a70">
+<title>Participant List | ZIET Mumbai</title>
+<style>
+:root{font-family:system-ui,-apple-system,"Segoe UI",Arial,sans-serif;color:#172033;background:#f4f7fb;--navy:#163a70;--blue:#2457a7;--line:#dce4ef;--muted:#65728a}
+*{box-sizing:border-box}body{margin:0}.hero{background:linear-gradient(120deg,#10294f,#2457a7);color:#fff;padding:25px 18px;border-bottom:5px solid #e8b44c}.wrap{max-width:1120px;margin:auto}h1{margin:0 0 8px;font-size:clamp(1.5rem,4vw,2.2rem)}.hero p{margin:0;line-height:1.6;color:#eaf2ff}main{max-width:1120px;margin:22px auto;padding:0 16px}.panel{background:#fff;border:1px solid var(--line);border-radius:15px;padding:18px;box-shadow:0 5px 20px #163a7008}.actions{display:flex;gap:10px;flex-wrap:wrap;margin-bottom:14px}a.btn,button{display:inline-block;border:0;border-radius:9px;padding:10px 14px;background:var(--navy);color:#fff;text-decoration:none;font:inherit;font-weight:750;cursor:pointer}.muted{color:var(--muted);font-size:.92rem}.meta{display:flex;gap:10px;flex-wrap:wrap;margin:12px 0}.pill{background:#edf4ff;color:var(--navy);border-radius:999px;padding:7px 12px;font-weight:700;font-size:.88rem}.table-wrap{overflow-x:auto}table{width:100%;border-collapse:collapse;min-width:650px}th,td{text-align:left;padding:12px 10px;border-bottom:1px solid var(--line);vertical-align:top}th{background:#edf3fc;color:var(--navy);font-size:.85rem}tbody tr:hover{background:#f8faff}.serial{width:55px;color:var(--muted)}.name{font-weight:800}.hindi{display:block;color:#56647a;font-size:.92rem;margin-top:3px}.status{padding:18px;color:var(--muted)}@media print{body{background:white}.hero{background:white;color:#111;border-bottom:1px solid #777;padding:8px 0}.hero p{color:#111}main{margin:8mm auto}.actions{display:none}.panel{border:0;box-shadow:none;padding:0}.pill{background:white;border:1px solid #bbb}th,td{font-size:9pt;padding:6px;border:1px solid #aaa}th{background:#edf3fc!important;-webkit-print-color-adjust:exact;print-color-adjust:exact}}
+</style></head><body>
+<header class="hero"><div class="wrap"><h1 id="pageTitle">Participant List</h1><p>केन्द्रीय विद्यालय संगठन · आंचलिक शिक्षा एवं प्रशिक्षण संस्थान, मुंबई<br>Participants arranged in alphabetical order (A–Z).</p></div></header>
+<main><div class="actions"><a class="btn" href="index.html">← Back to Participants’ Dashboard</a><button type="button" onclick="window.print()">Print / Save as PDF</button></div>
+<section class="panel"><div class="meta"><span class="pill" id="sheetName">Loading worksheet…</span><span class="pill" id="count">— Participants</span></div><h2 id="workshopTitle"></h2><p id="status" class="status">Loading participant list…</p>
+<div class="table-wrap"><table id="directoryTable" hidden><thead><tr><th>#</th><th>Participant Name / प्रतिभागी का नाम</th><th>Designation</th><th>School / विद्यालय</th><th>Region</th></tr></thead><tbody id="participantRows"></tbody></table></div></section></main>
+<script>
+(function(){
+ const endpoint="https://script.google.com/macros/s/AKfycbznM0k6hy-dnLRD1ld9Dva8DF8Bw_MIbvJzBRau2pavgExfTK4yJ4viZpctTF1JjBhN1g/exec";
+ const params=new URLSearchParams(location.search),sheet=params.get("sheet")||"";
+ const status=document.getElementById("status");
+ document.getElementById("sheetName").textContent=sheet||"No worksheet selected";
+ document.getElementById("pageTitle").textContent=sheet?sheet+" — Participant List":"Participant List";
+ function esc(v){return String(v==null?"":v).replace(/[&<>"']/g,c=>({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c]));}
+ window.selectedParticipantSheetCallback=function(data){
+   if(!data||!data.success){status.textContent=(data&&data.error)||"The participant list could not be loaded.";return;}
+   const list=(data.participants||[]).slice().sort((a,b)=>String(a.name||a.hindiName||"").localeCompare(String(b.name||b.hindiName||""),undefined,{sensitivity:"base"}));
+   document.getElementById("count").textContent=list.length+" Participants";
+   document.getElementById("workshopTitle").textContent=data.courseTitle||"";
+   if(!list.length){status.textContent="No participant records were found in this worksheet.";return;}
+   document.getElementById("participantRows").innerHTML=list.map((p,i)=>'<tr><td>'+(i+1)+'</td><td><span class="name">'+esc(p.name)+'</span>'+(p.hindiName?'<span class="hindi" lang="hi">'+esc(p.hindiName)+'</span>':'')+'</td><td>'+esc(p.designation)+'</td><td>'+esc(p.school)+'</td><td>'+esc(p.region)+'</td></tr>').join("");
+   document.getElementById("directoryTable").hidden=false;status.hidden=true;
+ };
+ if(!sheet){status.textContent="Please return to the dashboard and select a worksheet tab.";return;}
+ const script=document.createElement("script");
+ script.src=endpoint+"?api=participants&sheet="+encodeURIComponent(sheet)+"&callback=selectedParticipantSheetCallback&ts="+Date.now();
+ script.onerror=()=>status.textContent="Unable to connect to the participant Google Sheet. Please try again later.";
+ document.head.appendChild(script);
+})();
+</script></body></html>
