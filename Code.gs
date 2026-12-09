@@ -141,6 +141,19 @@ const ARRIVAL_PARTICIPANT_DEFAULT_GID = 2087199597;
 
 function participantSheetsApi_(e) {
   const params = e && e.parameter ? e.parameter : {};
+  const callback = String(params.callback || "");
+  if (callback && !/^[A-Za-z_$][0-9A-Za-z_$]*$/.test(callback)) {
+    return ContentService.createTextOutput("Invalid callback").setMimeType(ContentService.MimeType.TEXT);
+  }
+  function output_(payload) {
+    const json = JSON.stringify(payload).replace(/</g, "\\u003c");
+    return ContentService.createTextOutput(callback ? callback + "(" + json + ");" : json)
+      .setMimeType(callback ? ContentService.MimeType.JAVASCRIPT : ContentService.MimeType.JSON);
+  }
+  const ss = SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
+  const sheets = ss.getSheets();
+  const requested = String(params.sheet || "").trim();
+  const params = e && e.parameter ? e.parameter : {};
   const ss = SpreadsheetApp.openById(ARRIVAL_PARTICIPANT_SOURCE_ID);
   const sheets = ss.getSheets();
   const requested = String(params.sheet || "").trim();
@@ -149,22 +162,22 @@ function participantSheetsApi_(e) {
     const preferred = sheets.find(function(sh) {
       return Number(sh.getSheetId()) === ARRIVAL_PARTICIPANT_DEFAULT_GID;
     });
-    return ContentService.createTextOutput(JSON.stringify({
+    return output_({
       success: true,
       sheets: sheets.map(function(sh) { return sh.getName(); }),
       defaultSheet: preferred ? preferred.getName() : (sheets.length ? sheets[0].getName() : "")
-    })).setMimeType(ContentService.MimeType.JSON);
+    });
   }
 
   const sh = ss.getSheetByName(requested);
-  if (!sh) return ContentService.createTextOutput(JSON.stringify({
+  if (!sh) return output_({
     success: false, error: "The selected participant tab was not found in the source spreadsheet."
-  })).setMimeType(ContentService.MimeType.JSON);
+  });
 
   const values = sh.getDataRange().getDisplayValues();
-  if (!values.length || !values[0].length) return ContentService.createTextOutput(JSON.stringify({
-    success: true, participants: [], courseTitle: ""
-  })).setMimeType(ContentService.MimeType.JSON);
+  if (!values.length || !values[0].length) return output_({
+    success: true, sheet: requested, participants: [], courseTitle: ""
+  });
 
   const headers = values[0].map(function(v) { return normalized_(v); });
   const col = function(aliases) {
@@ -178,9 +191,9 @@ function participantSheetsApi_(e) {
   const designationCol = col(["Designation","Post","Post Held","पदनाम"]);
   const regionCol = col(["KVS Region","Region","Region Name","KVS RO","RO","क्षेत्र"]);
   const titleCol = col(["Course Title","Workshop Title","Name of Course","Course Name","Name of Workshop","Workshop / Course"]);
-  if (nameCol < 0 && hindiCol < 0) return ContentService.createTextOutput(JSON.stringify({
+  if (nameCol < 0 && hindiCol < 0) return output_({
     success: false, error: 'The tab "' + requested + '" does not contain a recognised participant-name column.'
-  })).setMimeType(ContentService.MimeType.JSON);
+  });
 
   const courseTitle = titleCol >= 0 ? String(values.slice(1).map(function(r) {
     return String(r[titleCol] || "").trim();
@@ -199,9 +212,12 @@ function participantSheetsApi_(e) {
       sourceSheet: requested, sourceRow: r + 1, title: courseTitle
     });
   }
-  return ContentService.createTextOutput(JSON.stringify({
+  participants.sort(function(a,b) {
+    return String(a.name || a.hindiName || "").localeCompare(String(b.name || b.hindiName || ""), undefined, {sensitivity:"base"});
+  });
+  return output_({
     success: true, sheet: requested, courseTitle: courseTitle, participants: participants
-  })).setMimeType(ContentService.MimeType.JSON);
+  });
 }
 
 /**
