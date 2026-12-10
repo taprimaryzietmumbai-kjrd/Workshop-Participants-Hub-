@@ -126,7 +126,7 @@ function updateSocialCategoryDashboard(){
  const summary={sc:{male:0,female:0},st:{male:0,female:0},obc:{male:0,female:0},gen:{male:0,female:0},pwd:{male:0,female:0}};
  let allMale=0,allFemale=0;
  const categoryOf=value=>{
-  const c=String(value||"").trim().toUpperCase().replace(/[.\\s_-]+/g,"");
+  const c=String(value||"").trim().toUpperCase().replace(/[.\s_-]+/g,"");
   if(c==="GENPH"||c==="GENERALPH"||c==="URPH")return "pwd";
   if(c==="SC")return "sc";
   if(c==="ST")return "st";
